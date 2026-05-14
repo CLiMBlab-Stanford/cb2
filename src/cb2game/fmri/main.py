@@ -385,6 +385,50 @@ class Trial:
             }
 
         logger.info("Pose carryover status: %s", self.carryover_info)
+
+        # Preserve instruction progression across 30s block restarts.
+        prev_instructions = state.get('instructions', [])
+        objectives = scenario_data.get('objectives', [])
+        if prev_instructions and objectives:
+            completed_flags = [
+                bool(ins.get('completed', False) or ins.get('cancelled', False))
+                for ins in prev_instructions
+            ]
+            for idx, objective in enumerate(objectives):
+                if idx < len(completed_flags):
+                    objective['completed'] = completed_flags[idx]
+                    if objective['completed']:
+                        objective['cancelled'] = False
+
+        # Keep map card state in sync with progressed objectives so completed
+        # objectives do not respawn removed target cards after restart.
+        target_card_ids = scenario_data.get('target_card_ids', [])
+        completed_target_ids = set()
+        for idx, objective in enumerate(objectives):
+            if idx >= len(target_card_ids):
+                break
+            if not objective.get('completed', False):
+                continue
+            target_entry = target_card_ids[idx]
+            if isinstance(target_entry, list) and len(target_entry) > 0:
+                completed_target_ids.add(target_entry[0])
+            elif isinstance(target_entry, int):
+                completed_target_ids.add(target_entry)
+
+        if completed_target_ids:
+            if 'prop_update' in scenario_data and 'props' in scenario_data['prop_update']:
+                scenario_data['prop_update']['props'] = [
+                    prop
+                    for prop in scenario_data['prop_update']['props']
+                    if prop.get('id') not in completed_target_ids
+                ]
+
+            scenario_data['target_card_ids'] = [
+                entry
+                for idx, entry in enumerate(target_card_ids)
+                if idx < len(objectives) and not objectives[idx].get('completed', False)
+            ]
+
         return scenario_data
 
     def run(
@@ -1572,8 +1616,9 @@ def run_palindrome_behavioral(
         # Ensure Unity has focus before starting the trial
         restore_unity_focus_after_rating(browser)
 
-        # Preserve pose across transitions between different conditions.
-        use_carryover = prev_game_state is not None and prev_condition is not None and condition != prev_condition
+        # Preserve progress across all block transitions. This avoids resetting
+        # to instruction #1 after each 30s restart.
+        use_carryover = prev_game_state is not None
         carryover_state = prev_game_state if use_carryover else None
         logger.info(
             "Scenario transition: prev_condition=%s current_condition=%s carryover_enabled=%s",
