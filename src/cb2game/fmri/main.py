@@ -26,7 +26,7 @@ logger = logging.getLogger(__file__)
 FONT_SIZE = 75
 HOST = "http://localhost:8080"
 LOBBY = "scenario-lobby"
-MATERIALS_DIR = 'materials'
+MATERIALS_DIR = '/home/climblab/cb2main-old/materials/'
 MAX_TARGETS = None
 KEYBOARD = keyboard.Controller()
 
