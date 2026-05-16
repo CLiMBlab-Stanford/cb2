@@ -2,10 +2,12 @@ import logging
 import json
 import os
 import argparse
+import platform
 import pygame
 import time
 import csv
 from datetime import datetime, timedelta
+from pathlib import Path
 from pynput import keyboard
 import numpy as np
 import pandas as pd
@@ -26,7 +28,10 @@ logger = logging.getLogger(__file__)
 FONT_SIZE = 75
 HOST = "http://localhost:8080"
 LOBBY = "scenario-lobby"
-MATERIALS_DIR = '/home/climblab/cb2main-old/materials'
+MATERIALS_DIR = os.environ.get(
+    "CB2_MATERIALS_DIR",
+    str(Path.home() / "cb2main-old" / "materials"),
+)
 MAX_TARGETS = None
 KEYBOARD = keyboard.Controller()
 
@@ -795,9 +800,10 @@ class Run:
             host=HOST,
             lobby=LOBBY,
             static_instructions=False,
-            run_duration=MAX_RUN_DURATION
+            run_duration=MAX_RUN_DURATION,
+            not_in_scanner=False
     ):
-        self.display.await_trigger()
+        self.display.await_trigger(in_scanner=not not_in_scanner)
         self.start_time = time.time()
 
         behavioral = []
@@ -936,12 +942,52 @@ class Display:
         pygame.display.flip()
 
 
-def grab_pygame_focus_linux():
+def grab_pygame_focus():
     """
     Takes control from the Unity webclient game window and passes to pygame for rating input.
-    This method uses linux-specific packages, so it will work smoothly on the scanning laptop
-    but may need to be adapted for use on Windows / Mac
+    Uses platform-specific best-effort focus tools. Manual click fallback remains valid.
     """
+    system = platform.system()
+    if system == "Darwin":
+        return grab_pygame_focus_macos()
+    if system == "Linux":
+        return grab_pygame_focus_linux()
+
+    logger.info("No automatic pygame focus helper for platform %s.", system)
+    return False
+
+
+def grab_pygame_focus_macos():
+    """Best-effort focus handoff to the Python/pygame process on macOS."""
+    try:
+        import subprocess
+
+        app_names = ("Python", "python", "Terminal", "iTerm")
+        for app_name in app_names:
+            script = f'tell application "{app_name}" to activate'
+            result = subprocess.run(
+                ["osascript", "-e", script],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            if result.returncode == 0:
+                logger.info("Activated %s for pygame input using osascript.", app_name)
+                return True
+
+        logger.info("Could not automatically focus pygame on macOS.")
+        return False
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        logger.info("macOS focus helper unavailable: %s", e)
+        return False
+    except Exception as e:
+        logger.warning("Error trying to focus pygame on macOS: %s", e)
+        return False
+
+
+def grab_pygame_focus_linux():
+    """Best-effort focus handoff to the pygame window on Linux."""
     try:
         import subprocess
 
@@ -1004,7 +1050,7 @@ def prompt_for_rating(display, browser=None):
     """
     Show prompt on display asking user to input difficulty rating (1-7).
     Uses JavaScript to blur Unity game focus without minimizing window
-    NOTE: this calls linux-specific methods, so adapt for Windows / ARM if necessary in future
+    Uses platform-specific focus helpers when available; otherwise the subject can click the pygame window.
     """
     # first, use JavaScript to blur the Unity game and disable participabt input
     if browser:
@@ -1073,7 +1119,7 @@ def prompt_for_rating(display, browser=None):
     display.clear()
 
     # try to grab focus for pygame window using Linux methods
-    focus_grabbed = grab_pygame_focus_linux()
+    focus_grabbed = grab_pygame_focus()
 
     # show rating prompt
     base_instruction = "Rate the last room's difficulty (1-7):"
@@ -1148,7 +1194,7 @@ def prompt_for_rating(display, browser=None):
                 logger.info("Mouse click detected - pygame window should now have focus")
 
                 # Try to grab focus again after click
-                grab_pygame_focus_linux()
+                grab_pygame_focus()
 
                 update_display(base_instruction, "Window focused - now press 1-7", "blue")
 
@@ -1327,24 +1373,23 @@ def practice_arrow_keys(display=None):
 
     def load_button_image(button_key):
         """Load button image with fallback for different file extensions and hand positions."""
-        import os
-
-        # Try different combinations of hand (RH/LH) and file extension (.jpg/.JPG)
-        base_path = os.path.expanduser("~/cb2/src/cb2game/fmri/button_images")
+        base_path = Path(__file__).resolve().parent / "button_images"
         hands = ["RH", "LH"]
+        extensions = [".jpg", ".JPG"]
 
         for hand in hands:
-            filename = f"BB-{hand}-{button_key}.jpg"
-            filepath = os.path.join(base_path, filename)
+            for extension in extensions:
+                filename = f"BB-{hand}-{button_key}{extension}"
+                filepath = base_path / filename
 
-            if os.path.exists(filepath):
-                try:
-                    image = pygame.image.load(filepath)
-                    logger.info(f"Loaded button image: {filename}")
-                    return image
-                except pygame.error as e:
-                    logger.warning(f"Failed to load {filename}: {e}")
-                    continue
+                if filepath.exists():
+                    try:
+                        image = pygame.image.load(str(filepath))
+                        logger.info(f"Loaded button image: {filename}")
+                        return image
+                    except pygame.error as e:
+                        logger.warning(f"Failed to load {filename}: {e}")
+                        continue
 
         logger.warning(f"No button image found for key {button_key}")
         return None
@@ -1458,6 +1503,7 @@ def run_palindrome_behavioral(
         no_ratings=False,
         condition_template=None,
         scenario_id=None,
+        not_in_scanner=False,
 ):
     if display is None:
         display = Display()
@@ -1501,6 +1547,8 @@ def run_palindrome_behavioral(
                 f"in {runset_path}. Expected files matching: "
                 f"scenario_*_t{condition[0]}_l{condition[1]}.json"
             )
+
+    display.await_trigger(in_scanner=not not_in_scanner)
 
     # Test buttonbox if needed
     if not no_test_button_box:
@@ -1766,7 +1814,8 @@ def normal_main(
         browser,
         host=host,
         lobby=lobby,
-        static_instructions=static_instructions
+        static_instructions=static_instructions,
+        not_in_scanner=not_in_scanner,
     )
     behavioral = run.results()
     behavioral['task_difficulty'] = task_difficulty
@@ -1788,10 +1837,28 @@ if __name__ == "__main__":
     parser.add_argument('--materials-dir', default=MATERIALS_DIR)
     parser.add_argument('--n-trials', default=None)
     parser.add_argument("--static-instructions", action="store_true")
-    parser.add_argument("--no-test-button-box", action="store_true")
+    parser.add_argument(
+        "--test-button-box",
+        dest="no_test_button_box",
+        action="store_false",
+        help="Run the buttonbox practice intro. Default is to skip it.",
+    )
+    parser.add_argument(
+        "--no-test-button-box",
+        dest="no_test_button_box",
+        action="store_true",
+        help="Skip the buttonbox practice intro.",
+    )
+    parser.set_defaults(no_test_button_box=True)
     parser.add_argument("--not-in-scanner", action="store_true")
     parser.add_argument("--host", type=str, default=HOST)
     parser.add_argument("--lobby", type=str, default=LOBBY)
+    parser.add_argument(
+        "--browser",
+        choices=("firefox", "chrome"),
+        default=os.environ.get("CB2_BROWSER", "firefox"),
+        help="Selenium browser to launch. Can also be set with CB2_BROWSER.",
+    )
 
     # Behavioral FMRI protocol flags.
     parser.add_argument(
@@ -1799,11 +1866,20 @@ if __name__ == "__main__":
         action="store_true",
         help="Run the palindrome FMRI protocol with fixed timing and predefined condition templates"
     )
-    parser.add_argument(
-        "--no-ratings",
-        action="store_true",
-        help="Disable post-condition difficulty rating prompts in behavioral mode"
+    ratings_group = parser.add_mutually_exclusive_group()
+    ratings_group.add_argument(
+        "--ratings",
+        dest="no_ratings",
+        action="store_false",
+        help="Enable post-condition difficulty rating prompts in behavioral mode.",
     )
+    ratings_group.add_argument(
+        "--no-ratings",
+        dest="no_ratings",
+        action="store_true",
+        help="Disable post-condition difficulty rating prompts in behavioral mode.",
+    )
+    parser.set_defaults(no_ratings=True)
     parser.add_argument(
         "--condition-template",
         type=int,
@@ -1846,7 +1922,7 @@ if __name__ == "__main__":
     host = args.host
     lobby = args.lobby
 
-    browser = open_browser(fullscreen=True)
+    browser = open_browser(fullscreen=True, browser_name=args.browser)
     url = f"{host}/play?lobby_name={lobby}&auto=join_game_queue"
     browser.get(url)
     display = Display()
@@ -1871,6 +1947,7 @@ if __name__ == "__main__":
                 no_ratings=no_ratings,
                 condition_template=condition_template,
                 scenario_id=scenario_id,
+                not_in_scanner=not_in_scanner,
             )
         else:
             client = normal_main(
@@ -1900,4 +1977,3 @@ if __name__ == "__main__":
     if excp is not None:
         raise excp
     time.sleep(2)
-

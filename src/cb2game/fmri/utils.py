@@ -1,5 +1,5 @@
-import subprocess
 import logging
+import os
 import numpy as np
 
 logger = logging.getLogger(__file__)
@@ -149,11 +149,18 @@ MAX_SCENARIO_DURATION = 360
 MAX_RUN_DURATION = 100000000
 
 
-def open_browser(ffservice=None, fullscreen=True):
+def open_browser(ffservice=None, fullscreen=True, browser_name=None):
     from selenium import webdriver
-    ffservice = ffservice or webdriver.chrome.service.Service()
 
-    browser = webdriver.Firefox(service=ffservice)
+    browser_name = (browser_name or os.environ.get("CB2_BROWSER", "firefox")).lower()
+    if browser_name == "chrome":
+        service = ffservice or webdriver.chrome.service.Service()
+        browser = webdriver.Chrome(service=service)
+    elif browser_name == "firefox":
+        service = ffservice or webdriver.firefox.service.Service()
+        browser = webdriver.Firefox(service=service)
+    else:
+        raise ValueError(f"Unsupported browser: {browser_name}. Use 'firefox' or 'chrome'.")
 
     if fullscreen:
         browser.fullscreen_window()

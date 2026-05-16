@@ -80,6 +80,35 @@ python -m cb2game.fmri.main 1 1 A 3 1 --behavioral --condition-template 2 --scen
 python -m cb2game.fmri.main 1 1 A 3 1 --behavioral --no-ratings --no-test-button-box
 ```
 
+### macOS notes
+
+On the `mac` branch, behavioral runs default to the Mac-friendly scanner protocol:
+
+- waits for the scanner trigger at startup (`=` key)
+- skips the buttonbox practice unless `--test-button-box` is passed
+- skips post-condition ratings unless `--ratings` is passed
+- uses `~/cb2main-old/materials` unless `--materials-dir` or `CB2_MATERIALS_DIR` is set
+- launches Firefox by default; use `--browser chrome` or `CB2_BROWSER=chrome` for Chrome
+
+Install the package from the repo root before running the server or driver:
+
+```bash
+python -m pip install -e .
+```
+
+For laptop testing outside the scanner, use `--not-in-scanner` so the startup screen accepts any key instead of waiting for `=`.
+
+```bash
+# Terminal 1: start the local game server
+python -m cb2game.server.main --config_filepath=cb2fmri.yaml
+
+# Terminal 2: run a Mac laptop test
+python -m cb2game.fmri.main 1 1 A 3 1 --behavioral --not-in-scanner --materials-dir ~/cb2main-old/materials
+
+# Optional: enable ratings and buttonbox practice
+python -m cb2game.fmri.main 1 1 A 3 1 --behavioral --not-in-scanner --ratings --test-button-box
+```
+
 The experiment driver uses pygame 2.1.2, which can cause problems on ARM Macs. The game will still run properly with pygame 2.1.3. If running the experiment causes an error, try installing the pynput package independently with the following command:
 ```bash
 pip install pynput
