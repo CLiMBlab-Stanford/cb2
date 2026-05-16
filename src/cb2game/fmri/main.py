@@ -34,7 +34,7 @@ MATERIALS_DIR = os.environ.get(
     str(
         REPO_MATERIALS_DIR
         if REPO_MATERIALS_DIR.exists()
-        else Path.home() / "cb2main" / "materials"
+        else Path.home() / "cb2main"/"fmri"/ "materials"
     ),
 )
 MAX_TARGETS = None
