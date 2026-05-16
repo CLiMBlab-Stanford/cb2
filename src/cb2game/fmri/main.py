@@ -28,9 +28,14 @@ logger = logging.getLogger(__file__)
 FONT_SIZE = 75
 HOST = "http://localhost:8080"
 LOBBY = "scenario-lobby"
+REPO_MATERIALS_DIR = Path(__file__).resolve().parent / "materials"
 MATERIALS_DIR = os.environ.get(
     "CB2_MATERIALS_DIR",
-    str(Path.home() / "cb2main-old" / "materials"),
+    str(
+        REPO_MATERIALS_DIR
+        if REPO_MATERIALS_DIR.exists()
+        else Path.home() / "cb2main" / "materials"
+    ),
 )
 MAX_TARGETS = None
 KEYBOARD = keyboard.Controller()
